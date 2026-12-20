@@ -1,0 +1,31 @@
+[package]
+name = "starling-macos"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+autobins = false
+description = "Starling on macOS (Apple Silicon): the launcher that prepares ~/Library/Application Support/Starling, and the game executable it starts"
+
+# What the Starling.app starts (Contents/MacOS/starling): it makes the folders, then `exec`s
+# `starling-game` beside it with the game folder, home and resources on its command line.
+[[bin]]
+name = "starling"
+path = "src/main.rs"
+
+# The game itself: what `sunrise-official` is, plus Starling's own parts (crates/starling-platform).
+# The engine, the renderer, the shaders and the mod loader are the platform's, untouched.
+[[bin]]
+name = "starling-game"
+path = "src/bin/starling-game.rs"
+test = false
+
+[dependencies]
+sunrise-game = { path = "../sunrise-game", default-features = false, features = ["audio"] }
+sunrise-official = { path = "../sunrise-official" }
+starling-platform = { path = "../starling-platform" }
+log = "0.4"
+
+[lints]
+workspace = true
