@@ -1,0 +1,111 @@
+name: Build macOS (Apple Silicon)
+
+# Builds Starling for aarch64-apple-darwin in release mode, packs the launcher and the game into
+# Starling.app (packaging/macos/starling-Info.plist) and uploads it as a .zip artifact.
+# The game's files from Mojang are not in it: they are prepared on your Mac, from your own copy.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Used when the run is not a v<number> tag.
+  DEFAULT_VERSION: "0.9.3"
+  # The oldest macOS the app opens on (LSMinimumSystemVersion), as verifier.yml builds for.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos-arm64:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Toolchain
+        run: |
+          rustc --version
+          cargo --version
+          uname -m
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-apple-darwin
+
+      # No --locked: Cargo.lock does not list starling-macos until it is committed once.
+      - name: Build (release, aarch64-apple-darwin)
+        run: cargo build --release --target aarch64-apple-darwin -p starling-macos --bins
+
+      - name: Test the launcher's logic
+        run: cargo test --release --target aarch64-apple-darwin -p starling-macos --lib
+
+      - name: Make Starling.app
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          VERSION="$DEFAULT_VERSION"
+          if [[ "$REF_TYPE" == "tag" && "$REF_NAME" =~ ^v([0-9]+(\.[0-9]+){1,2})$ ]]; then
+            VERSION="${BASH_REMATCH[1]}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          OUT=target/aarch64-apple-darwin/release
+          APP=dist/Starling.app
+          rm -rf dist
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "$OUT/starling" "$OUT/starling-game" "$APP/Contents/MacOS/"
+          chmod +x "$APP/Contents/MacOS/starling" "$APP/Contents/MacOS/starling-game"
+          sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$RUN_NUMBER/" \
+            packaging/macos/starling-Info.plist > "$APP/Contents/Info.plist"
+          # The icon is Sunrise's until a Starling .icns is added to packaging/icons.
+          cp packaging/icons/sunrise.icns "$APP/Contents/Resources/starling.icns"
+          printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+      # Apple Silicon only runs signed code. This is an ad hoc signature (no Apple account): the
+      # first open needs right-click > Open, or System Settings > Privacy & Security > Open Anyway.
+      - name: Sign ad hoc and check
+        run: |
+          set -euo pipefail
+          APP=dist/Starling.app
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          plutil -lint "$APP/Contents/Info.plist"
+          for bin in starling starling-game; do
+            file "$APP/Contents/MacOS/$bin"
+            lipo -archs "$APP/Contents/MacOS/$bin" | grep -qx arm64
+          done
+          echo "Libraries the game links:"
+          otool -L "$APP/Contents/MacOS/starling-game" | tee otool.txt
+          if awk 'NR>1 && $1 !~ /^(\/usr\/lib|\/System\/Library)\// { bad=1 } END { exit !bad }' otool.txt; then
+            echo "::warning::starling-game links a library outside /usr/lib and /System/Library"
+          fi
+
+      # ditto keeps the executable bits and the signature; upload-artifact alone would drop them.
+      - name: Zip
+        run: |
+          set -euo pipefail
+          ditto -c -k --sequesterRsrc --keepParent dist/Starling.app "dist/Starling-${VERSION}-macos-arm64.zip"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Starling-macos-arm64
+          path: dist/Starling-*-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
