@@ -14,7 +14,7 @@ description = "Starling on macOS (Apple Silicon): the launcher that prepares ~/L
 name = "starling"
 path = "src/main.rs"
 
-# The game itself: what `sunrise-official` is, plus Starling's own parts (crates/starling-platform).
+# The game itself: what `sunrise-official` is.
 # The engine, the renderer, the shaders and the mod loader are the platform's, untouched.
 [[bin]]
 name = "starling-game"
@@ -24,8 +24,6 @@ test = false
 [dependencies]
 sunrise-game = { path = "../sunrise-game", default-features = false, features = ["audio"] }
 sunrise-official = { path = "../sunrise-official" }
-starling-platform = { path = "../starling-platform" }
-log = "0.4"
 
 [lints]
 workspace = true
